@@ -1,0 +1,201 @@
+import streamlit as st
+import sqlite3
+import hashlib
+import numpy as np
+import pandas as pd
+import pickle
+
+# Database setup
+conn = sqlite3.connect('users.db', check_same_thread=False)
+c = conn.cursor()
+c.execute('''CREATE TABLE IF NOT EXISTS users (
+    username TEXT,
+    email TEXT,
+    password TEXT
+)''')
+conn.commit()
+
+# Hash password
+def hash_password(password):
+    return hashlib.sha256(password.encode()).hexdigest()
+
+# Verify login
+def login_user(username, password):
+    c.execute('SELECT * FROM users WHERE username=? AND password=?', (username, hash_password(password)))
+    return c.fetchone()
+
+# Add user
+def register_user(username, email, password):
+    c.execute('SELECT * FROM users WHERE username=?', (username,))
+    if c.fetchone():
+        return False
+    c.execute('INSERT INTO users (username, email, password) VALUES (?, ?, ?)', (username, email, hash_password(password)))
+    conn.commit()
+    return True
+
+# Load model and datasets
+svc = pickle.load(open('svc.pkl', 'rb'))
+description = pd.read_csv("description.csv")
+precautions = pd.read_csv("precautions_df.csv")
+medications = pd.read_csv('medications.csv')
+diets = pd.read_csv("diets.csv")
+workout = pd.read_csv("workout_df.csv")
+
+symptoms_dict = {...}  # Same dictionary as in your code
+diseases_list = {...}  # Same dictionary as in your code
+
+# Streamlit config
+st.set_page_config(page_title="Medical Recommendation System", layout="wide")
+
+# Session state
+if "logged_in" not in st.session_state:
+    st.session_state.logged_in = False
+if "username" not in st.session_state:
+    st.session_state.username = ""
+if "page" not in st.session_state:
+    st.session_state.page = "Home"
+
+# Navigation
+def navigate_to(page_name):
+    st.session_state.page = page_name
+
+# Login / Register UI
+def login_register_ui():
+    st.title("🔐 Medical Recommendation System Login")
+
+    tab1, tab2 = st.tabs(["Login", "Register"])
+
+    with tab1:
+        username = st.text_input("Username")
+        password = st.text_input("Password", type="password")
+        if st.button("Login"):
+            user = login_user(username, password)
+            if user:
+                st.session_state.logged_in = True
+                st.session_state.username = username
+                st.success("Login successful!")
+                st.experimental_rerun()
+            else:
+                st.error("Invalid credentials.")
+
+    with tab2:
+        new_username = st.text_input("New Username")
+        new_email = st.text_input("Email")
+        new_password = st.text_input("New Password", type="password")
+        if st.button("Register"):
+            if register_user(new_username, new_email, new_password):
+                st.success("Registration successful! You can now log in.")
+            else:
+                st.error("Username already exists.")
+
+# Sidebar and App Content
+def app_ui():
+    with st.sidebar:
+        st.markdown("""
+            <style>
+                .sidebar-content {
+                    background-color: #1c1c2e;
+                    color: white;
+                    padding: 20px;
+                    border-radius: 10px;
+                }
+                .sidebar-title {
+                    font-size: 18px;
+                    font-weight: bold;
+                    margin-top: 20px;
+                }
+                .nav-button {
+                    color: white;
+                    text-align: left;
+                    background-color: transparent;
+                    border: none;
+                    width: 100%;
+                    padding: 8px 16px;
+                    border-radius: 8px;
+                    font-size: 15px;
+                    margin-bottom: 6px;
+                    transition: 0.2s;
+                }
+                .nav-button:hover {
+                    background-color: #33334d;
+                }
+                .logout {
+                    border: 1px solid white;
+                    background: transparent;
+                    color: white;
+                    border-radius: 6px;
+                    padding: 6px 12px;
+                    cursor: pointer;
+                    margin-top: 8px;
+                }
+            </style>
+        """, unsafe_allow_html=True)
+
+        st.image("https://cdn-icons-png.flaticon.com/512/3135/3135715.png", width=60)
+        st.markdown(f"<p style='color:white; font-size:16px; font-weight:600;'>{st.session_state.username}</p>", unsafe_allow_html=True)
+
+        if st.button("Logout"):
+            st.session_state.logged_in = False
+            st.session_state.username = ""
+            st.session_state.page = "Home"
+            st.experimental_rerun()
+
+        st.markdown("<hr style='border-color:gray;'>", unsafe_allow_html=True)
+        st.markdown("<div class='sidebar-title'>🩺 Multiple Disease Diagnostic System</div>", unsafe_allow_html=True)
+
+        st.button("🏠 Home", on_click=lambda: navigate_to("Home"), use_container_width=True)
+        st.button("💊 Medicine Prediction", on_click=lambda: navigate_to("Medicine Prediction"), use_container_width=True)
+        st.button("ℹ️ About", on_click=lambda: navigate_to("About"), use_container_width=True)
+        st.button("✉️ Contact", on_click=lambda: navigate_to("Contact"), use_container_width=True)
+        st.button("📰 Blogs", on_click=lambda: navigate_to("Blogs"), use_container_width=True)
+
+    # Pages
+    if st.session_state.page == "Home":
+        st.markdown("<h1 style='color:#00FFAA'>Welcome to the Medical Recommendation System</h1>", unsafe_allow_html=True)
+        st.markdown("Use the sidebar to navigate through the system.")
+
+    elif st.session_state.page == "Medicine Prediction":
+        st.markdown("<h2 style='color:#00FFAA'>Medicine Prediction</h2>", unsafe_allow_html=True)
+        selected_symptoms = st.multiselect("Select symptoms", options=list(symptoms_dict.keys()))
+        if st.button("Predict Disease"):
+            if not selected_symptoms:
+                st.warning("Please select at least one symptom.")
+            else:
+                input_vector = np.zeros(len(symptoms_dict))
+                for s in selected_symptoms:
+                    if s in symptoms_dict:
+                        input_vector[symptoms_dict[s]] = 1
+                predicted_disease = diseases_list[svc.predict([input_vector])[0]]
+                desc = description[description['Disease'] == predicted_disease]['Description'].values[0]
+                pre = precautions[precautions['Disease'] == predicted_disease][['Precaution_1', 'Precaution_2', 'Precaution_3', 'Precaution_4']].values.flatten().tolist()
+                med = medications[medications['Disease'] == predicted_disease]['Medication'].tolist()
+                die = diets[diets['Disease'] == predicted_disease]['Diet'].tolist()
+                wrkout = workout[workout['disease'] == predicted_disease]['workout'].tolist()
+
+                st.success(f"Predicted Disease: {predicted_disease}")
+                with st.expander("📋 Description"): st.write(desc)
+                with st.expander("💊 Medications"): st.write(", ".join(med) if med else "No specific medications listed.")
+                with st.expander("🥗 Recommended Diet"): st.write(", ".join(die) if die else "No specific diet listed.")
+                with st.expander("🏋️ Workout Plan"): st.write(", ".join(wrkout) if wrkout else "No workout plan listed.")
+                with st.expander("🛡️ Precautions"):
+                    for i, p in enumerate(pre, 1): st.markdown(f"{i}. {p}")
+
+    elif st.session_state.page == "About":
+        st.markdown("<h2 style='color:#00FFAA'>About Us</h2>", unsafe_allow_html=True)
+        st.write("This app predicts diseases based on symptoms and provides recommendations.")
+
+    elif st.session_state.page == "Contact":
+        st.markdown("<h2 style='color:#00FFAA'>Contact</h2>", unsafe_allow_html=True)
+        st.write("📧 Email: support@medapp.com")
+        st.write("📞 Phone: +123-456-7890")
+
+    elif st.session_state.page == "Blogs":
+        st.markdown("<h2 style='color:#00FFAA'>Health Blogs</h2>", unsafe_allow_html=True)
+        st.write("📝 Blog 1: Healthy Lifestyle Tips")
+        st.write("📝 Blog 2: Managing Chronic Illnesses")
+
+# Run the App
+if st.session_state.logged_in:
+    app_ui()
+else:
+    login_register_ui()
